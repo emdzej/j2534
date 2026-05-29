@@ -43,6 +43,33 @@ import {
 const MAX_PERIODIC_MSGS = 10;
 const MAX_FILTERS_PER_CHANNEL = 10;
 
+/**
+ * J2534 ConfigParam IDs that Tactrix's official op20pt32.dll silently
+ * drops from SET_CONFIG / GET_CONFIG before forwarding to OpenPort
+ * firmware. We mirror that blacklist by default — empirically, sending
+ * non-default values for these on OpenPort 2.0 corrupts the device's
+ * persistent configuration, leaving it unable to negotiate slow-init
+ * K-line links until a Tactrix EcuFlash firmware reflash on Windows.
+ *
+ * The op20pt32.dll image is XOR+ADD-encrypted at rest (verified via
+ * Ghidra: the unpacker at FUN_10466044 decrypts strings + code only
+ * after entry, so the filter logic isn't visible statically). The
+ * list itself is documented across BMW/Subaru/EVO J2534 reverse-
+ * engineering work and was confirmed empirically here: GET_CONFIG
+ * returns no value for exactly these five IDs.
+ *
+ * Override with `allowUnsafeConfigParams: true` only when knowingly
+ * attempting recovery (e.g. writing the J2534 §6.4 default-sentinel
+ * 0xFFFFFFFF to undo a previous bad write).
+ */
+const TACTRIX_BLOCKED_CONFIG_PARAMS: ReadonlySet<number> = new Set([
+  0x06, // P1_MIN
+  0x08, // P2_MIN
+  0x09, // P2_MAX
+  0x0b, // P3_MAX
+  0x0d, // P4_MAX
+]);
+
 // ─── Types ──────────────────────────────────────────────────────────
 
 export interface ChannelState {
@@ -77,6 +104,20 @@ export interface J2534Options {
   transport: Transport;
   /** Read polling interval in ms (default 10) */
   pollInterval?: number;
+  /**
+   * Allow SET_CONFIG / GET_CONFIG to forward the five ConfigParam IDs
+   * that Tactrix's official DLL blacklists (P1_MIN, P2_MIN, P2_MAX,
+   * P3_MAX, P4_MAX). Default `false` — the driver silently drops those
+   * params, matching the DLL.
+   *
+   * **WARNING**: setting non-default values for these on an OpenPort 2.0
+   * has been observed to write to the device's persistent config and
+   * leave it unable to do slow-init K-line until a Tactrix EcuFlash
+   * firmware reflash. Only enable this when intentionally trying to
+   * recover such a device (e.g. writing the J2534 §6.4 sentinel
+   * `0xFFFFFFFF` = "use default").
+   */
+  allowUnsafeConfigParams?: boolean;
 }
 
 // ─── Driver ─────────────────────────────────────────────────────────
@@ -112,10 +153,12 @@ export class J2534Device {
    */
   private seqCounter = 0;
   private pollInterval: number;
+  private allowUnsafeConfigParams: boolean;
 
   constructor(options: J2534Options) {
     this.transport = options.transport;
     this.pollInterval = options.pollInterval ?? 10;
+    this.allowUnsafeConfigParams = options.allowUnsafeConfigParams ?? false;
   }
 
   // ─── PassThruOpen ───────────────────────────────────────────────
@@ -489,6 +532,11 @@ export class J2534Device {
         const configs = input as SConfig[];
         const results: SConfig[] = [];
         for (const cfg of configs) {
+          if (this.isConfigParamBlocked(cfg.parameter)) {
+            // Skip silently — matches op20pt32.dll. Result array
+            // simply omits this entry, as if the firmware refused it.
+            continue;
+          }
           await this.transport.write(
             buildGetConfigCmd(ch.channelByte, cfg.parameter, this.nextSeq())
           );
@@ -504,6 +552,19 @@ export class J2534Device {
         const ch = this.getChannel(channelId);
         const configs = input as SConfig[];
         for (const cfg of configs) {
+          if (this.isConfigParamBlocked(cfg.parameter)) {
+            // Drop the entry on the floor (no AT command, no ack to
+            // consume). One-shot warn so the operator sees what
+            // happened — silent corruption of OpenPort persistent
+            // config was the original motivation for this safety.
+            console.warn(
+              `[j2534-driver] SET_CONFIG: dropping param 0x${cfg.parameter
+                .toString(16)
+                .padStart(2, "0")}=${cfg.value} (Tactrix DLL blacklist). ` +
+                `Pass allowUnsafeConfigParams: true to override.`
+            );
+            continue;
+          }
           await this.transport.write(
             buildSetConfigCmd(ch.channelByte, cfg.parameter, cfg.value, this.nextSeq())
           );
@@ -675,6 +736,13 @@ export class J2534Device {
     if (this.deviceId === null) {
       throw this.setError(J2534Error.ERR_DEVICE_NOT_CONNECTED, "Device not open");
     }
+  }
+
+  private isConfigParamBlocked(parameter: number): boolean {
+    return (
+      !this.allowUnsafeConfigParams &&
+      TACTRIX_BLOCKED_CONFIG_PARAMS.has(parameter)
+    );
   }
 
   private getChannel(channelId: number): ChannelState {
