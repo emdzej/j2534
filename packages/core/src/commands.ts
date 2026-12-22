@@ -226,19 +226,21 @@ export function buildSetVoltageCmd(
 
 /**
  * Build five-baud init command.
- * The OpenPort 2.0 firmware handles 5-baud init via the aty command
- * with special timing parameters set beforehand (W0-W5).
- * Format: aty<channelByte> <addrLen> 1\r\n <address byte>
- * The '1' flag distinguishes 5-baud from fast init ('0').
+ * The OpenPort 2.0 firmware performs 5-baud init via the "atw" command,
+ * where the target address is passed as a decimal argument (no payload
+ * byte). Reply is "arw<channelByte> <key1> <key2>" (two key bytes in
+ * decimal). See bisak/openport-j2534 docs/PROTOCOL.md.
+ *
+ * Note: `aty<channelByte> 1 1` is *not* 5-baud init — `aty` is the fast
+ * init verb, and that form is rejected by the firmware with `are 7`.
+ *
+ * Format: atw<channelByte> <decimal-address>\r\n
  */
 export function buildFiveBaudInitCmd(
   channelByte: number,
   targetAddress: number
 ): Uint8Array {
-  const header = `aty${String.fromCharCode(channelByte)} 1 1\r\n`;
-  const headerBytes = new TextEncoder().encode(header);
-  const buf = new Uint8Array(headerBytes.length + 1);
-  buf.set(headerBytes);
-  buf[headerBytes.length] = targetAddress & 0xff;
-  return buf;
+  return encodeCommand(
+    `atw${String.fromCharCode(channelByte)} ${targetAddress & 0xff}`
+  );
 }

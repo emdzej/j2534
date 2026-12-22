@@ -583,8 +583,8 @@ The TypeScript driver communicates with the hardware using an AT-command text pr
 | `ats<ch> <param> <value>` | Set config | — |
 | `atr <pin>` | Read voltage | `arr <millivolts>` |
 | `atv <pin> <millivolts>` | Set programming voltage | ACK |
-| `aty<ch> <size> 0\r<data>` | Fast init (ISO14230) | `ary<ch>\r<response>` |
-| `aty<ch> 1 1\r<addr>` | 5-baud init (ISO9141) | `ary<ch>\r<keywords>` |
+| `aty<ch> <size> 0\r<data>` | Fast init (ISO14230) | `ary<ch> <len>\r<data>` |
+| `atw<ch> <decimal-addr>` | 5-baud init (ISO9141) | `arw<ch> <key1> <key2>` |
 
 ---
 

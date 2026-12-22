@@ -6,7 +6,8 @@
  *
  * MUT-II protocol:
  *   - 5-baud init with address byte 0x01 on K-line
- *   - ECU responds with sync bytes: C0 55 EF 85
+ *   - ECU responds with two key bytes (e.g. EF 85); the firmware consumes
+ *     the 0x55 sync byte and returns only the key bytes via FIVE_BAUD_INIT
  *   - Then communicates at 15625 baud, 8N1
  *   - Simple request/response: send 1 byte address, receive 1 byte value
  *   - ECU ID: send 0xFE → 1st byte, send 0xFF → 2nd byte
@@ -43,8 +44,9 @@ import { NodeUsbTransport } from "@emdzej/j2534-usb";
 const MUT2_BAUD = 15625;
 const MUT2_INIT_ADDR = 0x01; // 5-baud init address byte for ECU
 
-// Expected sync response after 5-baud init
-const MUT2_SYNC = [0xc0, 0x55, 0xef, 0x85];
+// Expected key bytes returned by the FIVE_BAUD_INIT ioctl. The firmware
+// consumes the 0x55 sync byte and returns only the two key bytes (EF 85).
+const MUT2_KEYS = [0xef, 0x85];
 
 // Special requests
 const MUT2_ECU_ID_HI = 0xfe; // First byte of ECU ROM ID
@@ -284,18 +286,16 @@ async function main(): Promise<void> {
     const respSize = (initResp as { dataSize: number }).dataSize;
     console.log(chalk.green(`Init response: ${formatHex(respData, respSize)}`));
 
-    // Verify sync bytes
-    const syncOk =
-      respSize >= 4 &&
-      respData[0] === MUT2_SYNC[0] &&
-      respData[1] === MUT2_SYNC[1] &&
-      respData[2] === MUT2_SYNC[2] &&
-      respData[3] === MUT2_SYNC[3];
+    // Verify key bytes
+    const keysOk =
+      respSize >= 2 &&
+      respData[0] === MUT2_KEYS[0] &&
+      respData[1] === MUT2_KEYS[1];
 
-    if (syncOk) {
-      console.log(chalk.green("Sync OK (C0 55 EF 85)."));
+    if (keysOk) {
+      console.log(chalk.green("Keys OK (EF 85)."));
     } else {
-      console.log(chalk.yellow("Warning: unexpected sync bytes, continuing anyway."));
+      console.log(chalk.yellow("Warning: unexpected key bytes, continuing anyway."));
     }
   } else {
     console.log(chalk.yellow("No init response data, continuing..."));
