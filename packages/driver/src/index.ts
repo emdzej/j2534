@@ -608,7 +608,7 @@ export class J2534Device {
           throw this.setError(J2534Error.ERR_FAILED, "5-baud init: no response from firmware (timeout)");
         }
         if (debug) console.error(`[5baud] parsed:`, resp);
-        if (resp.type === "fast_init") {
+        if (resp.type === "five_baud_init") {
           return {
             protocolId: ch.protocol as Protocol,
             rxStatus: 0,

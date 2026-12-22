@@ -21,6 +21,7 @@ export type DeviceResponse =
   | { type: "config"; paramId: number; value: number }
   | { type: "voltage"; millivolts: number }
   | { type: "fast_init"; data: Uint8Array }
+  | { type: "five_baud_init"; data: Uint8Array }
   | { type: "error"; code: number }
   | { type: "unknown"; raw: Uint8Array };
 
@@ -112,6 +113,16 @@ export function parseResponse(
       return { type: "fast_init", data };
     }
     return { type: "fast_init", data: new Uint8Array(0) };
+  }
+
+  if (text.startsWith("arw")) {
+    // Five-baud init response: arw<channelByte> <key1> <key2> [<seq>]
+    // The two key bytes are returned as decimal values (e.g. "arw3 239 133").
+    const parts = text.slice(4).trim().split(/\s+/);
+    const keys = new Uint8Array(
+      parts.slice(0, 2).map((p) => parseInt(p, 10) & 0xff)
+    );
+    return { type: "five_baud_init", data: keys };
   }
 
   // Error response: "are <code>"
